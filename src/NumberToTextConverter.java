@@ -1,435 +1,254 @@
 import java.io.File;
-import java.io.IOException;
+import java.io.PrintWriter;
 import java.util.Scanner;
+
+
 
 public class NumberToTextConverter {
 
-    static int MAX_DIGITS = 12;
-    static char DECIMAL_SEPARATOR = '.';
+    private static final int MAX_INTEGER_DIGITS = 12;
+    private static final int MAX_FRACTION_DIGITS = 9;
 
-    static String MINUS_WORD = "минус";
-    static String ZERO_WORD = "нөл";
-    static String POINT_WORD = "үтүр";
-    static String HUNDRED_WORD = "жүз";
-
-    static String[] DIGITS = {
-            "", "бир", "эки", "үч", "төрт",
-            "беш", "алты", "жети", "сегиз", "тогуз"
+    // Digits 0..9
+    private static final String[] DIGITS = {
+            "нөл", "бир", "эки", "үч", "төрт", "беш", "алты", "жети", "сегиз", "тогуз"
     };
 
-    static String[] TEENS = {
-            "он", "он бир", "он эки", "он үч",
-            "он төрт", "он беш", "он алты",
-            "он жети", "он сегиз", "он тогуз"
+    // Tens 10, 20, ... 90 (index = tens digit). Kyrgyz has no irregular teens:
+    // 11 is simply "он бир" (ten + one), so there is no TEENS array.
+    private static final String[] TENS = {
+            "", "он", "жыйырма", "отуз", "кырк", "элүү", "алтымыш", "жетимиш", "сексен", "токсон"
     };
 
-    static String[] TENS = {
-            "", "", "жыйырма", "отуз", "кырк",
-            "элүү", "алтымыш", "жетимиш", "сексен", "токсон"
+    // Scale words for groups of three digits
+    private static final String[] SCALES = {"", "миң", "миллион", "миллиард"};
+
+    // Denominators of decimal fractions in the ablative case ("-дан/-ден/-дон/-дөн").
+    // Index = number of digits after the decimal separator: 0.5 -> "ондон беш" (five tenths)
+    private static final String[] DENOMINATORS = {
+            "", "ондон", "жүздөн", "миңден", "он миңден", "жүз миңден",
+            "миллиондон", "он миллиондон", "жүз миллиондон", "миллиарддан"
     };
 
-    static String[] SCALES = {
-            "", "миң", "миллион", "миллиард"
-    };
-
-
-
-    public static void main(String[] args) {
-
+    public static void main(String[] args) throws Exception {
         for (int i = 1; i <= 15; i++) {
+            String num = String.format("%02d", i); // превращает 1 в "01", 2 в "02" и т.д.
+            String inputName = "tests/test" + num + "_input.txt";
+            String outputName = "tests/test" + num + "_output.txt";
 
-            String testNumber = String.format("%02d", i);
-            String inputName = "tests/test" + testNumber + "_input.txt";
-            String outputName = "tests/test" + testNumber + "_output.txt";
+            Scanner in = new Scanner(new File(inputName), "UTF-8");
+            PrintWriter out = new PrintWriter(outputName, "UTF-8");
 
-            File inputFile = new File(inputName);
-            File outputFile = new File(outputName);
-
-            try (Scanner reader = new Scanner(inputFile, java.nio.charset.StandardCharsets.UTF_8);
-                 java.io.PrintWriter writer = new java.io.PrintWriter(outputFile, java.nio.charset.StandardCharsets.UTF_8)) {
-
-                while (reader.hasNextLine()) {
-
-                    String line = reader.nextLine().trim();
-
-                    if (line.isEmpty()) {
-                        continue;
-                    }
-
-                    writer.println(processLine(line));
-                }
-
-                System.out.println("Test " + testNumber + " done: " + outputName);
-
-            } catch (IOException e) {
-                System.out.println("File not found: " + inputName);
+            while (in.hasNextLine()) {
+                out.println(processLine(in.nextLine()));
             }
+
+            in.close();
+            out.close();
         }
+        System.out.println("Готово! Обработаны файлы с 01 по 15.");
     }
 
-
-    // Обработка одной строки
+    // ---------- line and token level ----------
 
     static String processLine(String line) {
-
-        if (containsWhitespace(line)) {
-            return convertMixedLine(line);
+        line = removeBom(line);
+        if (line.trim().isEmpty()) {
+            return line;
         }
-
-        if (!isNumericToken(line)) {
-            return "КАТА: туура эмес сан: " + line;
-        }
-
-        return convertNumericToken(line);
+        return convertMixedLine(line);
     }
 
-    // Обработка строки с несколькими словами
+    // A file saved by some editors starts with an invisible BOM character
+    static String removeBom(String line) {
+        if (line.length() > 0 && line.charAt(0) == '\uFEFF') {
+            return line.substring(1);
+        }
+        return line;
+    }
 
+    // Walks through the line, converts numeric tokens and keeps all other text and spaces as they are
     static String convertMixedLine(String line) {
+        StringBuilder result = new StringBuilder();
+        StringBuilder token = new StringBuilder();
 
-        String result = "";
-
-        String[] tokens = line.split("\\s+");
-
-        for (int i = 0; i < tokens.length; i++) {
-            result = result + convertToken(tokens[i]) + " ";
-        }
-
-        return normalizeSpaces(result);
-    }
-
-    static String convertToken(String token) {
-
-        if (isNumericToken(token)) {
-            return convertNumericToken(token);
-        }
-
-        return token;
-    }
-
-    // Проверка числа
-
-    static boolean isNumericToken(String token) {
-
-        if (isValidNumber(token)) {
-            return true;
-        }
-
-        if (isValidDecimal(token)) {
-            return true;
-        }
-
-        return false;
-    }
-
-    static boolean isValidNumber(String token) {
-
-        if (isIntegerFormat(token) && isInRange(token)) {
-            return true;
-        }
-
-        return false;
-    }
-
-    static boolean isValidDecimal(String token) {
-
-        if (isDecimalFormat(token) && isInRange(wholePart(token))) {
-            return true;
-        }
-
-        return false;
-    }
-
-    // Проверка целого числа
-
-    static boolean isIntegerFormat(String token) {
-
-        return isDigitsOnly(withoutSign(token));
-    }
-
-    // Проверка десятичной дроби
-
-    static boolean isDecimalFormat(String token) {
-
-        String unsigned = withoutSign(token);
-
-        int separatorIndex = unsigned.indexOf(DECIMAL_SEPARATOR);
-
-        if (separatorIndex <= 0) {
-            return false;
-        }
-
-        String whole = unsigned.substring(0, separatorIndex);
-        String fraction = unsigned.substring(separatorIndex + 1);
-
-        if (isDigitsOnly(whole) && isDigitsOnly(fraction)) {
-            return true;
-        }
-
-        return false;
-    }
-
-    // Проверка количества цифр
-
-    static boolean isInRange(String token) {
-
-        String digits = withoutSign(token);
-
-        digits = stripLeadingZeros(digits);
-
-        return digits.length() <= MAX_DIGITS;
-    }
-
-    // Проверка, что строка содержит только цифры
-
-    static boolean isDigitsOnly(String text) {
-
-        if (text.isEmpty()) {
-            return false;
-        }
-
-        for (int i = 0; i < text.length(); i++) {
-
-            if (text.charAt(i) < '0' || text.charAt(i) > '9') {
-                return false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == ' ' || c == '\t') {
+                flushToken(result, token);
+                result.append(c);
+            } else {
+                token.append(c);
             }
         }
-
-        return true;
+        flushToken(result, token);
+        return result.toString();
     }
 
-    // Проверка пробелов
-
-    static boolean containsWhitespace(String text) {
-
-        return text.matches(".*\\s.*");
-    }
-
-    // Работа со знаком
-
-    static boolean isNegative(String token) {
-
-        return token.startsWith("-");
-    }
-
-    static String withoutSign(String token) {
-
-        if (isNegative(token)) {
-            return token.substring(1);
+    static void flushToken(StringBuilder result, StringBuilder token) {
+        if (token.length() == 0) {
+            return;
         }
-
-        return token;
+        String word = token.toString();
+        if (isNumericToken(word)) {
+            result.append(convertNumericToken(word));
+        } else {
+            result.append(word);
+        }
+        token.setLength(0);
     }
 
-    // Получение целой и дробной частей
+    // ---------- validation ----------
 
-    static String wholePart(String decimal) {
-
-        int index = decimal.indexOf(DECIMAL_SEPARATOR);
-
-        return decimal.substring(0, index);
+    static boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
     }
 
-    static String fractionPart(String decimal) {
-
-        int index = decimal.indexOf(DECIMAL_SEPARATOR);
-
-        return decimal.substring(index + 1);
+    static boolean isSeparator(char c) {
+        return c == '.' || c == ',';
     }
 
-    // Удаление нулей в начале числа
-
-    static String stripLeadingZeros(String digits) {
-
+    // Format: optional '-', digits, optionally one separator and at least one more digit
+    static boolean isNumericToken(String token) {
         int i = 0;
-
-        while (i < digits.length() && digits.charAt(i) == '0') {
+        if (token.length() > 0 && token.charAt(0) == '-') {
+            i = 1;
+        }
+        int start = i;
+        while (i < token.length() && isDigit(token.charAt(i))) {
             i++;
         }
+        if (i == start) {
+            return false; // no digits before the separator
+        }
+        if (i == token.length()) {
+            return true; // integer
+        }
+        if (!isSeparator(token.charAt(i))) {
+            return false;
+        }
+        i++;
+        int fractionStart = i;
+        while (i < token.length() && isDigit(token.charAt(i))) {
+            i++;
+        }
+        return i > fractionStart && i == token.length();
+    }
 
+    static int findSeparator(String body) {
+        for (int i = 0; i < body.length(); i++) {
+            if (isSeparator(body.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    static String removeLeadingZeros(String digits) {
+        int i = 0;
+        while (i < digits.length() - 1 && digits.charAt(i) == '0') {
+            i++;
+        }
         return digits.substring(i);
     }
 
-    // Конвертация числа
+    // ---------- conversion ----------
 
     static String convertNumericToken(String token) {
+        boolean negative = token.charAt(0) == '-';
+        String body = negative ? token.substring(1) : token;
 
-        if (isDecimalFormat(token)) {
-            return convertDecimal(token);
+        int separator = findSeparator(body);
+        String whole = separator < 0 ? body : body.substring(0, separator);
+        String fraction = separator < 0 ? "" : body.substring(separator + 1);
+
+        whole = removeLeadingZeros(whole);
+        if (whole.length() > MAX_INTEGER_DIGITS) {
+            return "[ERROR: integer part has more than " + MAX_INTEGER_DIGITS + " digits]";
+        }
+        if (fraction.length() > MAX_FRACTION_DIGITS) {
+            return "[ERROR: fractional part has more than " + MAX_FRACTION_DIGITS + " digits]";
         }
 
-        return convertNumberToWords(Long.parseLong(token));
-    }
-
-    // Конвертация десятичной дроби
-
-    static String convertDecimal(String decimal) {
-
-        String sign = "";
-
-        if (isNegative(decimal)) {
-            sign = MINUS_WORD + " ";
+        String words = convertNumberToWords(Long.parseLong(whole));
+        if (separator >= 0) {
+            words = words + " бүтүн " + convertFraction(fraction);
         }
-
-        String unsigned = withoutSign(decimal);
-
-        long whole = Long.parseLong(wholePart(unsigned));
-
-        return sign + convertNumberToWords(whole) + " "
-                + POINT_WORD + " "
-                + convertFractionDigits(fractionPart(unsigned));
+        return negative ? "минус " + words : words;
     }
 
-    // Конвертация цифр после точки
-
-    static String convertFractionDigits(String digits) {
-
-        String result = "";
-
-        for (int i = 0; i < digits.length(); i++) {
-
-            int digit = digits.charAt(i) - '0';
-
-            if (digit == 0) {
-                result = result + ZERO_WORD + " ";
-            } else {
-                result = result + convertDigit(digit) + " ";
-            }
-        }
-
-        return normalizeSpaces(result);
+    // The fraction is read as one number over a power of ten:
+    // 0.14 -> "жүздөн он төрт" (fourteen hundredths), 0.05 -> "жүздөн беш"
+    static String convertFraction(String fraction) {
+        long numerator = Long.parseLong(fraction);
+        return DENOMINATORS[fraction.length()] + " " + convertNumberToWords(numerator);
     }
-
-    // Конвертация целого числа
 
     static String convertNumberToWords(long number) {
-
         if (number == 0) {
-            return ZERO_WORD;
+            return DIGITS[0];
         }
-
-        if (number < 0) {
-            return MINUS_WORD + " " + convertPositive(-number);
-        }
-
         return convertPositive(number);
     }
 
-    // Разбиение числа на группы по три цифры
-
+    // Base-1000 decomposition: the number is split into groups of three digits
     static String convertPositive(long number) {
-
-        String result = "";
-
+        StringBuilder result = new StringBuilder();
         int scaleIndex = 0;
 
         while (number > 0) {
-
             int group = (int) (number % 1000);
-
             if (group > 0) {
-
-                String words = convertBelowThousand(group);
-
-                if (scaleIndex == 1 && group == 1) {
-                    words = "";
-                }
-
-                result = words + " "
-                        + getScaleName(scaleIndex) + " "
-                        + result;
+                result.insert(0, convertGroup(group, scaleIndex) + " ");
             }
-
-            number = number / 1000;
-
+            number /= 1000;
             scaleIndex++;
         }
-
-        return normalizeSpaces(result);
+        return result.toString().trim();
     }
 
-    // Конвертация чисел от 1 до 999
+    // "миң" and "жүз" stand without "бир" (1000 = "миң", 1001 = "миң бир"),
+    // but "миллион" and "миллиард" need it ("бир миллион")
+    static String convertGroup(int group, int scaleIndex) {
+        if (scaleIndex == 0) {
+            return convertBelowThousand(group);
+        }
+        if (group == 1 && scaleIndex == 1) {
+            return SCALES[1];
+        }
+        return convertBelowThousand(group) + " " + SCALES[scaleIndex];
+    }
 
     static String convertBelowThousand(int number) {
+        int hundreds = number / 100;
+        int rest = number % 100;
+        StringBuilder result = new StringBuilder();
 
-        String hundreds = convertHundreds(number / 100);
-
-        String rest = convertBelowHundred(number % 100);
-
-        return normalizeSpaces(hundreds + " " + rest);
+        if (hundreds == 1) {
+            result.append("жүз");
+        } else if (hundreds > 1) {
+            result.append(DIGITS[hundreds]).append(" жүз");
+        }
+        if (rest > 0) {
+            if (result.length() > 0) {
+                result.append(" ");
+            }
+            result.append(convertBelowHundred(rest));
+        }
+        return result.toString();
     }
 
-    // Конвертация сотен
-
-    static String convertHundreds(int hundredsDigit) {
-
-        if (hundredsDigit == 0) {
-            return "";
-        }
-
-        if (hundredsDigit == 1) {
-            return HUNDRED_WORD;
-        }
-
-        return convertDigit(hundredsDigit) + " " + HUNDRED_WORD;
-    }
-
-    // Конвертация чисел от 0 до 99
-
+    // Tens and units are separated by a space, no hyphen: 21 -> "жыйырма бир"
     static String convertBelowHundred(int number) {
+        int tens = number / 10;
+        int unit = number % 10;
 
-        if (number < 10) {
-            return convertDigit(number);
+        if (tens == 0) {
+            return DIGITS[unit];
         }
-
-        if (number < 20) {
-            return convertTeens(number);
+        if (unit == 0) {
+            return TENS[tens];
         }
-
-        String tens = convertTens(number / 10);
-
-        String unit = convertDigit(number % 10);
-
-        if (unit.isEmpty()) {
-            return tens;
-        }
-
-        return tens + " " + unit;
-    }
-
-
-    // Десятки
-
-    static String convertTens(int tensDigit) {
-
-        return TENS[tensDigit];
-    }
-
-    // Числа от 10 до 19
-
-    static String convertTeens(int number) {
-
-        return TEENS[number - 10];
-    }
-
-    // Цифры от 0 до 9
-
-    static String convertDigit(int digit) {
-
-        return DIGITS[digit];
-    }
-
-    // Названия разрядов
-
-    static String getScaleName(int index) {
-
-        return SCALES[index];
-    }
-
-    // Удаление лишних пробелов
-
-    static String normalizeSpaces(String text) {
-
-        return text.trim().replaceAll(" +", " ");
+        return TENS[tens] + " " + DIGITS[unit];
     }
 }
